@@ -19,22 +19,14 @@ Eine Spotify-Playlist, ein Album oder ein Track, auf das ein **Inhalt** verweist
 _Avoid_: Spotify-Link, URI (im fachlichen Sprachgebrauch)
 
 **Zuordnung**:
-Die Verknüpfung genau einer **Karte** mit genau einem **Inhalt** und einem **Wiedergabemodus**.
+Die Verknüpfung genau einer **Karte** mit genau einem **Inhalt**. Es gibt keine Wiedergabemodi: jeder **Inhalt** läuft der Reihe nach und wird an seiner **Wiedergabe-Position** fortgesetzt.
 _Avoid_: Binding, Mapping
 
 ### Wiedergabe
 
-**Wiedergabemodus**:
-Legt fest, wie ein **Inhalt** abgespielt wird: _einzeln_, _Ordner der Reihe nach_ oder _Hörbuch_.
-_Avoid_: Playmode, Abspielart
-
-**Hörbuch**:
-Ein **Wiedergabemodus**, der sich die Position merkt und beim nächsten Auflegen derselben **Karte** dort fortsetzt.
-_Avoid_: Fortsetzen-Modus
-
-**Hörbuch-Position**:
-Die Stelle, an der ein **Hörbuch** fortgesetzt wird; sie gehört zur **Zuordnung**, nicht zum **Inhalt**, und verfällt, wenn sich die **Zuordnung** ändert.
-_Avoid_: Lesezeichen, Fortschritt
+**Wiedergabe-Position**:
+Die Stelle (Datei bzw. Track und Position darin), an der der **Inhalt** einer **Karte** beim nächsten Auflegen fortgesetzt wird; sie gehört zur **Zuordnung**, nicht zum **Inhalt**, verfällt, wenn sich die **Zuordnung** ändert, und springt am Ende des **Inhalts** auf den Anfang zurück.
+_Avoid_: Hörbuch-Position, Lesezeichen, Fortschritt, Wiedergabemodus, Hörbuch-Modus
 
 **Entfernen-Verhalten**:
 Einstellung, ob die Wiedergabe beim Abnehmen der **Karte** pausiert (Standard) oder weiterläuft, bis eine andere **Karte** aufgelegt oder gestoppt wird.
