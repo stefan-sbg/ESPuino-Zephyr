@@ -34,6 +34,10 @@ _Avoid_: Tonie-Modus
 
 ### Box
 
+**Spotify-Verbindung**:
+Die eingerichtete Erlaubnis der Box, im Spotify-Account des Besitzers **Inhalte** selbst zu starten; sie besteht, bis sie entzogen wird oder ungültig wird. Ohne sie ist die Box nur ein Spotify-Connect-Lautsprecher, und **Spotify-Quellen** lassen sich keiner **Karte** zuordnen.
+_Avoid_: Token, OAuth, Web-API-Zugang
+
 **Einrichtungsmodus**:
 Zustand, in dem die Box ein eigenes WLAN aufspannt, damit die Weboberfläche ohne Heim-WLAN erreichbar ist; aktiv, solange noch kein WLAN eingerichtet ist oder wenn er bewusst gestartet wird.
 _Avoid_: AP-Modus, Hotspot, Access Point
