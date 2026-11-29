@@ -32,6 +32,10 @@ _Avoid_: Playmode, Abspielart
 Ein **Wiedergabemodus**, der sich die Position merkt und beim nächsten Auflegen derselben **Karte** dort fortsetzt.
 _Avoid_: Fortsetzen-Modus
 
+**Hörbuch-Position**:
+Die Stelle, an der ein **Hörbuch** fortgesetzt wird; sie gehört zur **Zuordnung**, nicht zum **Inhalt**, und verfällt, wenn sich die **Zuordnung** ändert.
+_Avoid_: Lesezeichen, Fortschritt
+
 **Entfernen-Verhalten**:
 Einstellung, ob die Wiedergabe beim Abnehmen der **Karte** pausiert (Standard) oder weiterläuft, bis eine andere **Karte** aufgelegt oder gestoppt wird.
 _Avoid_: Tonie-Modus
