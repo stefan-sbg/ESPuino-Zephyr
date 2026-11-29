@@ -39,3 +39,13 @@ _Avoid_: Lesezeichen, Fortschritt
 **Entfernen-Verhalten**:
 Einstellung, ob die Wiedergabe beim Abnehmen der **Karte** pausiert (Standard) oder weiterläuft, bis eine andere **Karte** aufgelegt oder gestoppt wird.
 _Avoid_: Tonie-Modus
+
+### Box
+
+**Einrichtungsmodus**:
+Zustand, in dem die Box ein eigenes WLAN aufspannt, damit die Weboberfläche ohne Heim-WLAN erreichbar ist; aktiv, solange noch kein WLAN eingerichtet ist oder wenn er bewusst gestartet wird.
+_Avoid_: AP-Modus, Hotspot, Access Point
+
+**Einrichtungstaste**:
+Innenliegende, von außen nicht erreichbare Taste, die den **Einrichtungsmodus** startet und beendet; sie löst keinen Werksreset aus.
+_Avoid_: AP-Taste, Reset-Taste
