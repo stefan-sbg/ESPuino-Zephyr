@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PROTOTYP – Weboberfläche: Karten-Zuordnung</title>
+<!--
+  PROTOTYP / WEGWERF-CODE – nicht in main übernehmen.
+  Frage (Wayfinder-Ticket "Prototyp: Karten-Zuordnung in der Weboberfläche"):
+    Wie läuft das Zuordnen einer Karte ab, und wie fügen sich WLAN-Einrichtung,
+    Upload, Einstellungen und OTA in die Navigation ein?
+  Plan: Drei Varianten der Weboberfläche auf einer neuen Seite, umschaltbar per ?variant=A|B|C
+  (Pfeile in der Leiste unten oder ←/→). Kein bestehendes Frontend → eigene Seite.
+  Alles im Speicher, keine Persistenz. Rechts: Box-Simulator (nicht Teil des Designs).
+  Start: python3 -m http.server -d web/prototype 8000  →  http://localhost:8000/?variant=A
+-->
+<style>
+:root{--bg:#f4f4f6;--fg:#1d1d22;--mut:#6b6b76;--line:#e2e2e8;--acc:#2f6fed;--acc2:#e8f0ff;--ok:#1a8f4c;--warn:#b7791f;--warnbg:#fff6e0;--err:#c53030;--errbg:#fdecec;--sp:#1db954;--r:12px}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--fg);background:#d9dbe1}
+button{font:inherit;cursor:pointer}
+input,select{font:inherit}
+#stage{display:flex;gap:24px;justify-content:center;align-items:flex-start;padding:24px 16px 90px}
+#phone{position:relative;width:390px;height:800px;background:var(--bg);border-radius:28px;overflow:hidden;box-shadow:0 10px 40px #0003;border:8px solid #111;flex:none}
+#phone.wide{width:1040px;border-radius:10px;border-width:3px}
+#app{height:100%;overflow:auto}
+/* generic */
+.pad{padding:16px}.row{display:flex;gap:8px;align-items:center}.grow{flex:1}.mut{color:var(--mut)}.small{font-size:13px}.tiny{font-size:12px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 14px}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.dan{color:var(--err);border-color:#f0c4c4}
+.btn.ghost{background:none;border-color:transparent;color:var(--acc);padding:6px 8px}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn.block{width:100%}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--r)}
+.list>*{border-bottom:1px solid var(--line)}.list>*:last-child{border-bottom:0}
+.li{display:flex;gap:10px;align-items:center;padding:11px 14px}
+.li.click{cursor:pointer}.li.click:hover{background:#fafafe}
+.li.sel{background:var(--acc2)}
+.ico{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;background:#eef0f4;flex:none;font-size:17px}
+.ico.sp{background:#e3f8eb;color:var(--sp);font-weight:700}
+.badge{display:inline-block;font-size:11px;padding:2px 7px;border-radius:99px;background:#eef0f4;color:#444;white-space:nowrap}
+.badge.warn{background:var(--warnbg);color:var(--warn)}.badge.err{background:var(--errbg);color:var(--err)}.badge.ok{background:#e3f6ea;color:var(--ok)}.badge.acc{background:var(--acc2);color:var(--acc)}
+.banner{border-radius:var(--r);padding:12px 14px;display:flex;gap:10px;align-items:center}
+.banner.warn{background:var(--warnbg);border:1px solid #f1dba5}.banner.info{background:var(--acc2);border:1px solid #c9dafc}.banner.err{background:var(--errbg);border:1px solid #f0c4c4}
+h1{font-size:20px;margin:0}h2{font-size:17px;margin:0 0 8px}h3{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:20px 0 8px}
+.seg{display:flex;background:#e7e8ee;border-radius:10px;padding:3px}.seg button{flex:1;border:0;background:none;padding:7px;border-radius:8px}.seg button.on{background:#fff;box-shadow:0 1px 3px #0002}
+.field{display:block;margin:10px 0}.field>span{display:block;font-size:13px;color:var(--mut);margin-bottom:4px}
+.inp{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.radio{display:flex;gap:10px;padding:12px 14px;border:1.5px solid var(--line);border-radius:var(--r);background:#fff;margin:8px 0;cursor:pointer}
+.radio.on{border-color:var(--acc);background:var(--acc2)}
+.dot{width:18px;height:18px;border-radius:50%;border:2px solid #aaa;flex:none;margin-top:2px}.radio.on .dot{border:6px solid var(--acc)}
+.crumbs{display:flex;flex-wrap:wrap;gap:2px;align-items:center;font-size:13px;padding:8px 14px;border-bottom:1px solid var(--line)}
+.crumbs a{color:var(--acc);cursor:pointer}
+.pulse{width:120px;height:120px;border-radius:50%;margin:24px auto;display:grid;place-items:center;font-size:44px;background:var(--acc2);animation:p 1.6s infinite}
+@keyframes p{0%{box-shadow:0 0 0 0 #2f6fed55}100%{box-shadow:0 0 0 30px #2f6fed00}}
+.uid{font-family:ui-monospace,Menlo,monospace;font-size:13px}
+.prog{height:6px;background:#e5e6ec;border-radius:9px;overflow:hidden}.prog>i{display:block;height:100%;background:var(--acc)}
+.toast{position:absolute;left:16px;right:16px;bottom:84px;background:#222;color:#fff;padding:12px 14px;border-radius:12px;z-index:50;box-shadow:0 6px 20px #0004}
+.overlay{position:absolute;inset:0;background:#0006;z-index:30;display:flex;align-items:flex-end}
+.sheet{background:var(--bg);width:100%;max-height:92%;overflow:auto;border-radius:18px 18px 0 0;padding:16px}
+#phone.wide .overlay{align-items:center;justify-content:center}#phone.wide .sheet{width:560px;border-radius:18px}
+.modal{background:var(--bg);margin:auto;width:calc(100% - 32px);max-width:520px;border-radius:18px;padding:18px;max-height:90%;overflow:auto}
+.danger{border-color:#f0c4c4}
+/* Variant A */
+.a-top{position:sticky;top:0;background:var(--bg);z-index:5;padding:14px 16px 10px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+.a-tabs{position:absolute;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid var(--line);z-index:10}
+.a-tabs button{flex:1;border:0;background:none;padding:8px 0 12px;font-size:11px;color:var(--mut)}.a-tabs button b{display:block;font-size:20px;font-weight:400}
+.a-tabs button.on{color:var(--acc)}
+.a-body{padding:16px 16px 96px}
+.fab{position:absolute;right:18px;bottom:82px;z-index:9;border:0;border-radius:99px;background:var(--acc);color:#fff;padding:14px 20px;box-shadow:0 6px 16px #2f6fed66;font-weight:600}
+.steps{display:flex;gap:6px;margin:6px 0 2px}.steps i{flex:1;height:4px;border-radius:4px;background:#d6d8e0}.steps i.on{background:var(--acc)}
+.wiz-foot{position:sticky;bottom:0;background:var(--bg);padding:12px 16px 18px;border-top:1px solid var(--line);display:flex;gap:8px}
+/* Variant B */
+.b-head{background:#1f2433;color:#fff;padding:16px 16px 18px}
+.b-head .mut{color:#aab}
+.b-chips{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;gap:6px;overflow:auto;padding:10px 16px;border-bottom:1px solid var(--line)}
+.b-chips a{white-space:nowrap;padding:6px 12px;border-radius:99px;background:#fff;border:1px solid var(--line);color:inherit;text-decoration:none;font-size:13px}
+.b-sec{margin:14px 16px}.b-sec>summary{list-style:none;cursor:pointer;padding:14px;display:flex;align-items:center;gap:8px;font-weight:600}
+.b-sec>summary::after{content:"›";margin-left:auto;transition:.2s;font-size:20px;color:var(--mut)}.b-sec[open]>summary::after{transform:rotate(90deg)}
+.b-sec>.in{padding:0 14px 14px}
+.chipsel{display:flex;flex-wrap:wrap;gap:6px}.chipsel button{border:1.5px solid var(--line);background:#fff;border-radius:99px;padding:7px 12px}.chipsel button.on{border-color:var(--acc);background:var(--acc2);color:var(--acc)}
+/* Variant C */
+.c-top{display:flex;align-items:center;gap:12px;padding:12px 16px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.c-tabs{display:flex;gap:2px}.c-tabs button{border:0;background:none;padding:8px 12px;border-radius:8px;color:var(--mut);font-weight:600}.c-tabs button.on{background:var(--acc2);color:var(--acc)}
+.c-body{padding:16px}
+.drop{border:2px dashed #c9ccd6;border-radius:var(--r);padding:14px;text-align:center;color:var(--mut);font-size:13px;margin-top:10px}
+.cardchip{display:inline-flex;gap:4px;align-items:center;font-size:11px;padding:2px 8px;border-radius:99px;background:#fff3d6;color:#7a5600;border:1px solid #f1dba5;margin:2px 2px 0 0}
+.check{display:flex;gap:12px;padding:14px;align-items:flex-start}.check .n{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:#e5e7ee;font-weight:700;flex:none}.check.done .n{background:var(--ok);color:#fff}.check.cur .n{background:var(--acc);color:#fff}
+/* Simulator */
+#sim{width:330px;flex:none;background:#20232c;color:#dfe2ea;border-radius:14px;padding:14px;font-size:13px;position:sticky;top:16px}
+#sim h4{margin:0 0 8px;font-size:13px;color:#ffd166}
+#sim button{display:block;width:100%;text-align:left;margin:4px 0;background:#2d313d;color:#fff;border:1px solid #3b4050;border-radius:8px;padding:7px 10px;font-size:13px}
+#sim label{display:flex;gap:8px;align-items:center;margin:5px 0}
+#sim pre{background:#15171d;border-radius:8px;padding:8px;max-height:300px;overflow:auto;font-size:11px;white-space:pre-wrap;color:#9fe0b0}
+@media (max-width:820px){#stage{flex-direction:column;align-items:center}#sim{position:static;width:390px}}
+/* Switcher */
+#switcher{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;background:#111;color:#fff;border-radius:99px;padding:6px;box-shadow:0 6px 24px #0006;z-index:100;font-size:14px}
+#switcher button{border:0;background:#333;color:#fff;border-radius:99px;width:36px;height:36px;font-size:18px}
+#switcher span{padding:0 10px;white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="stage"><div id="phone"><div id="app"></div></div><aside id="sim"></aside></div>
+<div id="switcher"></div>
+<script>
+/* ============================ Daten (Stub) ============================ */
+const VARIANTS = {A:'Tabs unten + Assistent', B:'Live-Box, eine Seite', C:'Bibliothek zuerst'};
+const KEYS = Object.keys(VARIANTS);
+const files = (pre, n, mb=20) => Array.from({length:n}, (_, i) => ({name:`${pre} ${String(i+1).padStart(2,'0')}.mp3`, kind:'file', size:mb}));
+const SD = {name:'', kind:'dir', children:[
+  {name:'Hörbücher', kind:'dir', children:[
+    {name:'Pippi Langstrumpf', kind:'dir', children:files('Kapitel', 12, 30)},
+    {name:'Das Sams', kind:'dir', children:files('Kapitel', 9, 28)},
+  ]},
+  {name:'Hörspiele', kind:'dir', children:[
+    {name:'Feuerwehrmann Sam', kind:'dir', children:files('Folge', 6, 22)},
+    {name:'Die Maus – Sachgeschichten', kind:'dir', children:files('Teil', 4, 12)},
+  ]},
+  {name:'Musik', kind:'dir', children:[
+    {name:'Rolf Zuckowski', kind:'dir', children:files('Lied', 14, 4)},
+    {name:'Schlaflied.mp3', kind:'file', size:3},
+  ]},
+]};
+const SP_LIB = [
+  {kind:'playlist', id:'37i9dQZF1DX3', name:'Kinderlieder Mix'},
+  {kind:'album', id:'5Hk2bQ9aZ', name:'Die Schule der magischen Tiere – Folge 1'},
+  {kind:'playlist', id:'1xXpLm0Qa', name:'Einschlafmusik'},
+  {kind:'track', id:'7cTqZ81bY', name:'Das Lied über mich'},
+];
+const SP_KIND = {playlist:'Playlist', album:'Album', track:'Track'};
+
+const S = {
+  variant: 'A', wide: false,
+  box: {setupMode:false, wifi:'Mueller-Zuhause', sdPresent:true, spotifyApi:false, battery:78,
+        playing:{state:'play', title:'Kapitel 04.mp3', from:'Pippi Langstrumpf', pct:40}},
+  lastCard: null, // {uid, t}  – nur im RAM
+  cards: [
+    {uid:'04:A3:7F:12', content:{type:'sd', kind:'dir', path:'Hörspiele/Feuerwehrmann Sam'}, mode:'reihe'},
+    {uid:'04:1B:22:9C', content:{type:'sd', kind:'dir', path:'Hörbücher/Pippi Langstrumpf'}, mode:'hoerbuch', pos:{file:'Kapitel 04.mp3', pct:40}},
+    {uid:'04:77:E0:05', content:{type:'spotify', kind:'playlist', id:'37i9dQZF1DX3', name:'Kinderlieder Mix'}, mode:'reihe'},
+    {uid:'04:C2:91:4D', content:{type:'sd', kind:'file', path:'Musik/Gute Nacht.mp3'}, mode:'einzeln'},
+  ],
+  settings: {maxVol:70, maxVolHp:50, remove:'pause', sleep:'30', led:40, batWarn:15},
+  ui: {
+    toast:null, ota:null, upload:null, wifi:{step:'list', ssid:null, pw:''},
+    a:{tab:'karten', wiz:null, path:''},
+    b:{sheet:null, path:''},
+    c:{tab:'lib', path:'', flow:null, pickFor:null, onboarding:0},
+  },
+};
+
+/* ============================ Logik ============================ */
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const findNode = p => { if (!S.box.sdPresent) return null; let n = SD; if (!p) return n;
+  for (const seg of p.split('/')) { n = (n.children||[]).find(c => c.name === seg); if (!n) return null; } return n; };
+const join = (a, b) => a ? `${a}/${b}` : b;
+const base = p => p.split('/').pop();
+const randUid = () => '04:' + Array.from({length:3}, () => Math.floor(Math.random()*256).toString(16).toUpperCase().padStart(2,'0')).join(':');
+const ago = t => { const s = Math.round((Date.now()-t)/1000); return s < 5 ? 'gerade eben' : s < 60 ? `vor ${s} s` : `vor ${Math.round(s/60)} min`; };
+const cardOf = uid => S.cards.find(c => c.uid === uid);
+const missing = c => c.type === 'sd' && !findNode(c.path);
+const sameContent = (a, b) => a && b && a.type === b.type && (a.type === 'sd' ? a.path === b.path : a.id === b.id);
+const cardsFor = content => S.cards.filter(c => sameContent(c.content, content));
+const cLabel = c => !c ? '–' : c.type === 'sd' ? base(c.path) : (c.name || `${SP_KIND[c.kind]} ${c.id.slice(0,6)}…`);
+const cSub = c => c.type === 'sd' ? `SD · ${c.kind === 'dir' ? 'Ordner' : 'Datei'} · /${c.path}` : `Spotify · ${SP_KIND[c.kind]}`;
+const cIcon = c => c.type === 'spotify' ? '<div class="ico sp">♫</div>' : `<div class="ico">${c.kind === 'dir' ? '📁' : '🎵'}</div>`;
+const MODES = {einzeln:'Einzeln', reihe:'Der Reihe nach', hoerbuch:'Hörbuch'};
+const modeLabel = (m, c) => m === 'reihe' && c?.type === 'sd' ? 'Ordner der Reihe nach' : MODES[m];
+const MODE_DESC = {einzeln:'Spielt nur diese eine Datei bzw. diesen Track.', reihe:'Spielt alle Titel nacheinander und hört am Ende auf.', hoerbuch:'Merkt sich die Stelle und macht beim nächsten Auflegen dieser Karte dort weiter.'};
+const modesFor = c => !c ? [] : c.type === 'sd' ? (c.kind === 'file' ? ['einzeln','hoerbuch'] : ['reihe','hoerbuch']) : (c.kind === 'track' ? ['einzeln'] : ['reihe','hoerbuch']);
+const defaultMode = c => /hörb[uü]ch/i.test(c?.path || '') ? 'hoerbuch' : modesFor(c)[0];
+function parseSpotify(s) {
+  const m = String(s).match(/(?:open\.spotify\.com\/(?:intl-\w+\/)?|spotify:)(playlist|album|track)[\/:]([A-Za-z0-9]{6,})/);
+  if (!m) return null;
+  const known = SP_LIB.find(x => x.id === m[2]);
+  return {type:'spotify', kind:m[1], id:m[2], name: S.box.spotifyApi ? (known?.name || 'Bibi & Tina – Die Hits') : null};
+}
+function saveAssignment(d) {
+  const old = cardOf(d.uid);
+  const entry = {uid:d.uid, content:d.content, mode:d.mode};
+  if (old) Object.assign(old, entry, {pos:undefined}); else S.cards.push(entry);
+  toast(old ? 'Zuordnung geändert. Leg die Karte auf, um sie auszuprobieren.' : 'Gespeichert. Leg die Karte auf, um sie auszuprobieren.');
+}
+function posLossNote(uid, content, mode) {
+  const old = cardOf(uid); if (!old?.pos) return '';
+  if (sameContent(old.content, content) && old.mode === mode) return '';
+  return `<div class="banner warn small">⚠️ Die gemerkte Hörbuch-Position (${esc(old.pos.file)}, ${old.pos.pct} %) verfällt.</div>`;
+}
+function toast(msg) { S.ui.toast = msg; clearTimeout(toast.t); toast.t = setTimeout(() => { S.ui.toast = null; render(); }, 3500); }
+function progress(key, done, ms = 2200) { S.ui[key] = 0; const t = setInterval(() => { S.ui[key] += 10; if (S.ui[key] >= 100) { clearInterval(t); S.ui[key] = null; done(); } render(); }, ms/10); }
+
+/* ===================== Geteilte Bausteine (keine Layouts) ===================== */
+function status() {
+  const b = S.box;
+  return `<span class="badge ${b.setupMode ? 'acc' : 'ok'}">${b.setupMode ? '📡 Einrichtungsmodus' : '📶 ' + esc(b.wifi)}</span> <span class="badge">🔋 ${b.battery} %</span>`;
+}
+function cardRow(c, act) {
+  const miss = missing(c.content);
+  return `<div class="li click" data-a="${act}" data-v="${c.uid}">${cIcon(c.content)}
+    <div class="grow"><div><b>${esc(cLabel(c.content))}</b></div>
+    <div class="tiny mut"><span class="uid">${c.uid}</span> · ${modeLabel(c.mode, c.content)}</div>
+    <div>${miss ? '<span class="badge err">Inhalt fehlt</span>' : ''}${c.pos ? `<span class="badge acc">bei ${esc(c.pos.file)} · ${c.pos.pct} %</span>` : ''}${c.content.type === 'spotify' && !S.box.spotifyApi ? '<span class="badge warn">Spotify nicht eingerichtet</span>' : ''}</div></div>
+    <span class="mut">›</span></div>`;
+}
+/* SD-Baum. mode: 'pick' (Inhalt wählen, sel = gewählter Inhalt) | 'manage' (Upload/Verwalten) | 'lib' (Bibliothek mit Karten-Chips) */
+function tree(ns, mode, sel) {
+  const path = S.ui[ns].path;
+  if (!S.box.sdPresent) return `<div class="pad"><div class="banner err">Keine SD-Karte eingelegt.</div></div>`;
+  const node = findNode(path) || SD;
+  const segs = path ? path.split('/') : [];
+  const crumbs = `<div class="crumbs"><a data-a="cd" data-v="${ns}|">SD-Karte</a>${segs.map((s, i) => ` / <a data-a="cd" data-v="${ns}|${esc(segs.slice(0, i+1).join('/'))}">${esc(s)}</a>`).join('')}</div>`;
+  const kids = [...node.children].sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'dir' ? -1 : 1));
+  const rows = kids.map(k => {
+    const p = join(path, k.name), content = {type:'sd', kind:k.kind, path:p};
+    const isSel = sameContent(sel, content);
+    const chips = cardsFor(content).map(c => `<span class="cardchip">🏷 ${c.uid.slice(-5)} · ${MODES[c.mode]}</span>`).join('');
+    const open = k.kind === 'dir' ? `data-a="cd" data-v="${ns}|${esc(p)}"` : '';
+    const meta = k.kind === 'dir' ? `${k.children.length} Einträge` : `${k.size} MB`;
+    let right = '';
+    if (mode === 'pick') right = `<button class="btn ${isSel ? 'pri' : ''}" data-a="pickSd" data-v="${ns}|${esc(p)}|${k.kind}">${isSel ? '✓ Gewählt' : 'Wählen'}</button>`;
+    if (mode === 'manage') right = `<button class="btn ghost" data-a="noop" title="Umbenennen/Löschen">⋯</button>`;
+    if (mode === 'lib') right = `<button class="btn" data-a="cAssign" data-v="${esc(p)}|${k.kind}">${S.ui.c.pickFor ? 'Wählen' : '🏷 Karte zuordnen'}</button>`;
+    return `<div class="li ${isSel ? 'sel' : ''}"><div class="ico" ${open} style="cursor:${open ? 'pointer' : 'default'}">${k.kind === 'dir' ? '📁' : '🎵'}</div>
+      <div class="grow" ${open} style="cursor:${open ? 'pointer' : 'default'}"><div>${esc(k.name)}</div><div class="tiny mut">${meta}</div><div>${chips}</div></div>${right}</div>`;
+  }).join('');
+  const up = S.ui.upload != null ? `<div class="pad"><div class="small">Lade 2 Dateien hoch … ${S.ui.upload} %</div><div class="prog"><i style="width:${S.ui.upload}%"></i></div></div>` : '';
+  const tools = mode === 'pick' ? '' : `<div class="row pad" style="padding-bottom:4px"><button class="btn" data-a="upload" data-v="${ns}">⬆ Dateien hochladen</button><button class="btn" data-a="noop">＋ Ordner</button></div>
+    <div class="drop" style="margin:0 14px 12px">oder MP3-Dateien hierher ziehen</div>`;
+  return `${crumbs}${tools}${up}<div class="list">${rows || '<div class="li mut">Leer</div>'}</div>`;
+}
+function spotifyPick(ns, sel, linkKey) {
+  const link = S.ui[ns][linkKey] || '';
+  const parsed = link ? parseSpotify(link) : null;
+  let h = `${!S.box.spotifyApi ? `<div class="banner warn small" style="margin-bottom:10px">Spotify-Karten starten erst, wenn Spotify in der Weboberfläche eingerichtet ist. <a data-a="goSpotify" style="color:var(--acc);cursor:pointer">Einrichten</a></div>` : ''}
+    <label class="field"><span>Link aus der Spotify-App (Teilen → Link kopieren)</span>
+    <input class="inp" data-bind="ui.${ns}.${linkKey}" placeholder="https://open.spotify.com/playlist/…" value="${esc(link)}"></label>`;
+  if (link && !parsed) h += `<div class="small" style="color:var(--err)">Kein gültiger Spotify-Link (Playlist, Album oder Track).</div>`;
+  if (parsed) h += `<div class="li card ${sameContent(sel, parsed) ? 'sel' : ''}">${cIcon(parsed)}<div class="grow"><b>${esc(cLabel(parsed))}</b><div class="tiny mut">${SP_KIND[parsed.kind]}${parsed.name ? '' : ' · Name erst nach Spotify-Einrichtung'}</div></div>
+      <button class="btn ${sameContent(sel, parsed) ? 'pri' : ''}" data-a="pickSp" data-v="${ns}|${esc(JSON.stringify(parsed))}">${sameContent(sel, parsed) ? '✓' : 'Wählen'}</button></div>`;
+  if (S.box.spotifyApi) h += `<h3>Aus deiner Spotify-Bibliothek</h3><div class="card list">${SP_LIB.map(x => { const c = {type:'spotify', ...x}; const on = sameContent(sel, c);
+      return `<div class="li click ${on ? 'sel' : ''}" data-a="pickSp" data-v="${ns}|${esc(JSON.stringify(c))}">${cIcon(c)}<div class="grow">${esc(x.name)}<div class="tiny mut">${SP_KIND[x.kind]}</div></div>${on ? '✓' : ''}</div>`; }).join('')}</div>`;
+  return h;
+}
+function modeRadios(ns, content, mode) {
+  return modesFor(content).map(m => `<div class="radio ${m === mode ? 'on' : ''}" data-a="setMode" data-v="${ns}|${m}"><div class="dot"></div><div><b>${modeLabel(m, content)}</b>
+    <div class="small mut">${MODE_DESC[m]}${m === 'hoerbuch' && content.type === 'spotify' ? ' <i>(offen: Position bei Spotify?)</i>' : ''}</div></div></div>`).join('');
+}
+function wifiSetup() {
+  const w = S.ui.wifi;
+  if (w.step === 'connecting') return `<div class="pulse">📶</div><p style="text-align:center">Verbinde mit <b>${esc(w.ssid)}</b> …</p>`;
+  if (w.step === 'done') return `<div style="text-align:center"><div style="font-size:48px">✅</div><h2>Die Box ist im WLAN „${esc(S.box.wifi)}“</h2>
+    <p class="small mut">Der Einrichtungsmodus ist beendet. Verbinde dein Handy wieder mit deinem WLAN und öffne <b>http://espuino.local</b>.</p></div>`;
+  if (w.step === 'pw') return `<p>Passwort für <b>${esc(w.ssid)}</b></p><input class="inp" type="password" data-bind="ui.wifi.pw" value="${esc(w.pw)}" placeholder="WLAN-Passwort">
+    <div class="row" style="margin-top:10px"><button class="btn" data-a="wifiBack">Zurück</button><button class="btn pri grow" data-a="wifiConnect">Verbinden</button></div>`;
+  return `<div class="card list">${[['Mueller-Zuhause', '▂▄▆█'], ['FRITZ!Box 7590 KX', '▂▄▆'], ['Nachbar-5G', '▂▄']].map(([n, s]) =>
+    `<div class="li click" data-a="wifiPick" data-v="${n}"><div class="grow">${n}</div><span class="mut tiny">🔒 ${s}</span></div>`).join('')}</div>
+    <button class="btn ghost" data-a="noop">Anderes Netzwerk …</button>`;
+}
+function settingsForm() {
+  const s = S.settings;
+  const range = (k, l, suf = '%') => `<label class="field"><span>${l}: <b>${s[k]}${suf}</b></span><input type="range" min="0" max="100" style="width:100%" data-bind="settings.${k}" value="${s[k]}"></label>`;
+  return `${range('maxVol', 'Max-Lautstärke Lautsprecher')}${range('maxVolHp', 'Max-Lautstärke Kopfhörer <i>(offen)</i>')}
+    <div class="field"><span>Karte abnehmen</span><div class="seg"><button class="${s.remove === 'pause' ? 'on' : ''}" data-a="set" data-v="remove|pause">Pausieren</button><button class="${s.remove === 'keep' ? 'on' : ''}" data-a="set" data-v="remove|keep">Weiterspielen</button></div></div>
+    <label class="field"><span>Ausschalten nach Inaktivität</span><select class="inp" data-bind="settings.sleep">${['10', '30', '60', 'nie'].map(v => `<option ${s.sleep === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    ${range('led', 'LED-Helligkeit')}
+    <label class="field"><span>Akku-Warnung ab: <b>${s.batWarn} %</b></span><input type="range" min="5" max="40" style="width:100%" data-bind="settings.batWarn" value="${s.batWarn}"></label>`;
+}
+function sysWifi() { return `<div class="li"><div class="ico">📶</div><div class="grow"><b>WLAN</b><div class="tiny mut">${S.box.setupMode ? 'Nicht verbunden – Einrichtungsmodus' : 'Verbunden mit ' + esc(S.box.wifi)}</div></div><button class="btn" data-a="wifiOpen">Ändern</button></div>`; }
+function sysSpotify() { return `<div class="li"><div class="ico sp">♫</div><div class="grow"><b>Spotify</b><div class="tiny mut">Connect-Lautsprecher „ESPuino“: aktiv<br>Karten-Start (Web API): ${S.box.spotifyApi ? '<span style="color:var(--ok)">eingerichtet</span>' : 'nicht eingerichtet'}</div></div><button class="btn" data-a="spotifyToggle">${S.box.spotifyApi ? 'Abmelden' : 'Einrichten'}</button></div>`; }
+function sysOta() {
+  const playing = S.box.playing.state === 'play';
+  if (S.ui.ota != null) return `<div class="li" style="display:block"><b>Update läuft …</b><div class="prog" style="margin:8px 0"><i style="width:${S.ui.ota}%;background:#8b5cf6"></i></div><div class="tiny mut">Box nicht ausschalten. Danach Neustart.</div></div>`;
+  return `<div class="li"><div class="ico">⬆</div><div class="grow"><b>Firmware-Update</b><div class="tiny mut">Version 1.0.0 · ${playing ? 'Die Wiedergabe wird für das Update pausiert.' : 'Datei firmware.bin wählen'}</div></div><button class="btn" data-a="ota">Datei wählen…</button></div>`;
+}
+function sysBackup() { return `<div class="li"><div class="ico">💾</div><div class="grow"><b>Sicherung</b><div class="tiny mut">Zuordnungen + Einstellungen als JSON, ohne WLAN-/Spotify-Zugang</div></div><button class="btn" data-a="toast" data-v="sicherung.json heruntergeladen">Export</button><button class="btn" data-a="import">Import</button></div>`; }
+function sysReset() { return `<div class="li"><div class="ico" style="background:var(--errbg)">⟲</div><div class="grow"><b>Werksreset</b><div class="tiny mut">Löscht Zuordnungen, Einstellungen, WLAN und Spotify. SD-Karte bleibt.</div></div><button class="btn dan" data-a="reset">Zurücksetzen</button></div>`; }
+function sysInfo() { return `<div class="li tiny mut">ESPuino Complete rev5.1 · FW 1.0.0 · SD 14,2 GB frei · ${S.cards.length} Zuordnungen</div>`; }
+function wifiOverlay() { return S.ui.wifiOpen ? `<div class="overlay" data-a="closeWifi" data-self="1"><div class="sheet"><div class="row"><h2 class="grow">WLAN ändern</h2><button class="btn ghost" data-a="closeWifi">Schließen</button></div>${wifiSetup()}</div></div>` : ''; }
+const toastEl = () => S.ui.toast ? `<div class="toast">${esc(S.ui.toast)}</div>` : '';
+
+/* ============================ Variante A ============================ */
+/* Handy-App: Tabs unten (Karten | SD-Karte | Einstellungen | Box). Zuordnen = 4-Schritt-Assistent im Vollbild.
+   WLAN-Einrichtung = eigener Erststart-Bildschirm (Captive Portal) vor allem anderen. */
+function VariantA() {
+  const a = S.ui.a;
+  if (S.box.setupMode) return `<div class="a-top"><h1 class="grow">Willkommen</h1>${status()}</div><div class="pad">
+    <p class="mut">Die Box ist noch in keinem WLAN. Wähle dein Heim-WLAN – danach erreichst du die Box unter <b>espuino.local</b>.</p>${wifiSetup()}
+    ${S.ui.wifi.step === 'done' ? '<button class="btn pri block" style="margin-top:16px" data-a="setupDone">Weiter zur Weboberfläche</button>' : '<button class="btn ghost block" style="margin-top:16px" data-a="setupSkip">Ohne WLAN weiter (nur SD-Karte)</button>'}</div>${toastEl()}`;
+  if (a.wiz) return A_wizard();
+  const tabs = [['karten', '🏷', 'Karten'], ['sd', '📁', 'SD-Karte'], ['set', '⚙︎', 'Einstellungen'], ['box', '📦', 'Box']];
+  let body = '';
+  if (a.tab === 'karten') {
+    const lc = S.lastCard && !cardOf(S.lastCard.uid) ? S.lastCard : null;
+    body = `${lc ? `<div class="banner warn" style="margin-bottom:14px"><div style="font-size:22px">🏷</div><div class="grow"><b>Neue Karte erkannt</b><div class="tiny"><span class="uid">${lc.uid}</span> · ${ago(lc.t)}</div></div><button class="btn pri" data-a="aWizStart" data-v="${lc.uid}">Zuordnen</button></div>` : ''}
+      <div class="card list">${S.cards.map(c => cardRow(c, 'aEdit')).join('') || '<div class="li mut">Noch keine Karten.</div>'}</div>`;
+  }
+  if (a.tab === 'sd') body = `<div class="card" style="margin:-4px -4px 0">${tree('a', 'manage')}</div>`;
+  if (a.tab === 'set') body = `<div class="card pad">${settingsForm()}</div>`;
+  if (a.tab === 'box') body = `<h3 style="margin-top:0">Verbindungen</h3><div class="card list">${sysWifi()}${sysSpotify()}</div>
+    <h3>Wartung</h3><div class="card list">${sysOta()}${sysBackup()}</div><h3>Gefahrenzone</h3><div class="card list danger">${sysReset()}</div><div class="card list" style="margin-top:12px">${sysInfo()}</div>`;
+  const title = tabs.find(t => t[0] === a.tab)[2];
+  return `<div class="a-top"><h1 class="grow">${title}</h1>${status()}</div><div class="a-body">${body}</div>
+    ${a.tab === 'karten' ? '<button class="fab" data-a="aWizStart">＋ Karte zuordnen</button>' : ''}
+    <nav class="a-tabs">${tabs.map(([k, i, l]) => `<button class="${a.tab === k ? 'on' : ''}" data-a="aTab" data-v="${k}"><b>${i}</b>${l}</button>`).join('')}</nav>
+    ${wifiOverlay()}${toastEl()}`;
+}
+function A_wizard() {
+  const w = S.ui.a.wiz, names = ['Karte', 'Inhalt', 'Wiedergabemodus', 'Prüfen'];
+  let body = '', canNext = true;
+  if (w.step === 0) {
+    if (!w.uid) { canNext = false; body = `<div class="pulse">🏷</div><h2 style="text-align:center">Leg die Karte auf die Box</h2><p class="mut small" style="text-align:center">Die Box erkennt sie automatisch.</p>`; }
+    else { const ex = cardOf(w.uid);
+      body = `<div class="card pad" style="text-align:center"><div style="font-size:40px">🏷</div><div class="uid">${w.uid}</div><div class="tiny mut">${S.lastCard?.uid === w.uid ? 'erkannt ' + ago(S.lastCard.t) : ''}</div></div>
+        ${ex ? `<div class="banner warn small" style="margin-top:12px">Diese Karte spielt schon <b>${esc(cLabel(ex.content))}</b>. Speichern ersetzt das.</div>` : ''}
+        ${w.locked ? '' : '<button class="btn ghost block" data-a="aWizNewCard">Andere Karte auflegen</button>'}`; }
+  }
+  if (w.step === 1) { canNext = !!w.content;
+    body = `<div class="seg" style="margin-bottom:12px"><button class="${w.src === 'sd' ? 'on' : ''}" data-a="aSrc" data-v="sd">SD-Karte</button><button class="${w.src === 'sp' ? 'on' : ''}" data-a="aSrc" data-v="sp">Spotify</button></div>
+      ${w.src === 'sd' ? `<div class="card">${tree('a', 'pick', w.content)}</div>` : spotifyPick('a', w.content, 'link')}`; }
+  if (w.step === 2) body = `<p class="mut small">Wie soll <b>${esc(cLabel(w.content))}</b> spielen?</p>${modeRadios('a', w.content, w.mode)}`;
+  if (w.step === 3) body = `<div class="card list"><div class="li"><div class="ico">🏷</div><div class="grow"><div class="tiny mut">Karte</div><span class="uid">${w.uid}</span></div><button class="btn ghost" data-a="aStep" data-v="0">Ändern</button></div>
+      <div class="li">${cIcon(w.content)}<div class="grow"><div class="tiny mut">Inhalt</div><b>${esc(cLabel(w.content))}</b><div class="tiny mut">${esc(cSub(w.content))}</div></div><button class="btn ghost" data-a="aStep" data-v="1">Ändern</button></div>
+      <div class="li"><div class="ico">▶</div><div class="grow"><div class="tiny mut">Wiedergabemodus</div><b>${modeLabel(w.mode, w.content)}</b></div><button class="btn ghost" data-a="aStep" data-v="2">Ändern</button></div></div>
+      <div style="margin-top:12px">${posLossNote(w.uid, w.content, w.mode)}</div>
+      ${cardOf(w.uid) && w.locked ? '<button class="btn dan block" style="margin-top:16px" data-a="delCard" data-v="' + w.uid + '">Zuordnung löschen</button>' : ''}`;
+  return `<div class="a-top" style="display:block"><div class="row"><button class="btn ghost" data-a="aWizCancel">✕ Abbrechen</button><div class="grow"></div><span class="small mut">Schritt ${w.step + 1} von 4</span></div>
+    <div class="steps">${names.map((_, i) => `<i class="${i <= w.step ? 'on' : ''}"></i>`).join('')}</div><h1 style="margin-top:8px">${names[w.step]}</h1></div>
+    <div class="pad" style="min-height:600px">${body}</div>
+    <div class="wiz-foot">${w.step > 0 ? '<button class="btn" data-a="aStep" data-v="' + (w.step - 1) + '">Zurück</button>' : ''}<div class="grow"></div>
+    ${w.step < 3 ? `<button class="btn pri" ${canNext ? '' : 'disabled'} data-a="aStep" data-v="${w.step + 1}">Weiter</button>` : '<button class="btn pri" data-a="aSave">Speichern</button>'}</div>${toastEl()}`;
+}
+
+/* ============================ Variante B ============================ */
+/* Eine lange Seite, oben die Box live. Auflegen einer Karte öffnet sofort ein Blatt:
+   unbekannt → alles in einem Formular; bekannt → Zuordnung ansehen/ändern.
+   Restliche Bereiche als aufklappbare Abschnitte, Sprung-Chips oben. Einrichtungsmodus = Banner, Seite bleibt nutzbar. */
+function VariantB() {
+  const p = S.box.playing, b = S.ui.b;
+  const head = `<div class="b-head"><div class="row"><h1 class="grow">ESPuino</h1>${status()}</div>
+    <div class="row" style="margin-top:14px"><div class="ico" style="background:#333a4f">${p.state === 'play' ? '▶' : '⏸'}</div><div class="grow"><b>${p.state === 'stop' ? 'Ruhe' : esc(p.title)}</b><div class="tiny mut">${p.state === 'stop' ? '' : esc(p.from)}</div></div></div>
+    ${p.state === 'stop' ? '' : `<div class="prog" style="margin-top:10px;background:#333a4f"><i style="width:${p.pct}%"></i></div>`}
+    <div class="row" style="margin-top:14px;background:#2a3042;border-radius:10px;padding:10px"><div style="font-size:20px">🏷</div><div class="grow small">${S.lastCard ? `Zuletzt gelesen: <span class="uid">${S.lastCard.uid}</span> · ${ago(S.lastCard.t)}${cardOf(S.lastCard.uid) ? '' : ' · <b style="color:#ffd166">unbekannt</b>'}` : 'Leg eine Karte auf, um sie zu bearbeiten.'}</div>
+    ${S.lastCard ? `<button class="btn" data-a="bOpen" data-v="${S.lastCard.uid}">Öffnen</button>` : ''}</div></div>`;
+  const setup = S.box.setupMode ? `<div class="b-sec card" style="border-color:#c9dafc"><div class="pad"><div class="row"><div style="font-size:22px">📡</div><div class="grow"><b>Einrichtungsmodus</b><div class="small mut">Die Box ist noch in keinem WLAN. Alles andere funktioniert schon.</div></div></div><div style="margin-top:10px">${wifiSetup()}</div>
+    ${S.ui.wifi.step === 'done' ? '<button class="btn pri block" style="margin-top:10px" data-a="setupDone">OK</button>' : ''}</div></div>` : '';
+  const sec = (id, ico, title, inner, open) => `<details class="b-sec card" id="${id}" ${open ? 'open' : ''}><summary>${ico} ${title}</summary><div class="in">${inner}</div></details>`;
+  const karten = `<div class="card list" style="margin:0 -14px;border-left:0;border-right:0;border-radius:0">${S.cards.map(c => cardRow(c, 'bOpen')).join('')}</div>
+    <button class="btn block" style="margin-top:12px" data-a="bOpen" data-v="">＋ Karte zuordnen</button>`;
+  return `${head}<nav class="b-chips">${[['karten', 'Karten'], ['sd', 'SD-Karte'], ['set', 'Einstellungen'], ['wlan', 'WLAN & Spotify'], ['upd', 'Update & Sicherung']].map(([i, l]) => `<a href="#${i}" data-a="anchor" data-v="${i}">${l}</a>`).join('')}</nav>
+    ${setup}
+    ${sec('karten', '🏷', `Karten <span class="badge">${S.cards.length}</span>`, karten, true)}
+    ${sec('sd', '📁', 'SD-Karte', `<div style="margin:0 -14px">${tree('b', 'manage')}</div>`)}
+    ${sec('set', '⚙︎', 'Einstellungen', settingsForm())}
+    ${sec('wlan', '📶', 'WLAN & Spotify', `<div class="list" style="margin:0 -14px">${sysWifi()}${sysSpotify()}</div>`)}
+    ${sec('upd', '⬆', 'Update & Sicherung', `<div class="list" style="margin:0 -14px">${sysOta()}${sysBackup()}${sysReset()}${sysInfo()}</div>`)}
+    <div style="height:80px"></div>${b.sheet ? B_sheet() : ''}${wifiOverlay()}${toastEl()}`;
+}
+function B_sheet() {
+  const s = S.ui.b.sheet;
+  const close = '<button class="btn ghost" data-a="bClose">Schließen</button>';
+  if (!s.uid) return `<div class="overlay" data-a="bClose" data-self="1"><div class="sheet"><div class="row"><div class="grow"></div>${close}</div><div class="pulse">🏷</div><h2 style="text-align:center">Leg eine Karte auf die Box</h2><p class="small mut" style="text-align:center">Dieses Fenster füllt sich, sobald die Box sie erkennt.</p></div></div>`;
+  const ex = cardOf(s.uid);
+  if (ex && !s.edit) return `<div class="overlay" data-a="bClose" data-self="1"><div class="sheet"><div class="row"><h2 class="grow">Karte <span class="uid">${s.uid}</span></h2>${close}</div>
+    <div class="card list">${cardRow(ex, 'noop')}</div>
+    <div class="row" style="margin-top:14px"><button class="btn dan" data-a="delCard" data-v="${s.uid}">Löschen</button><div class="grow"></div><button class="btn pri" data-a="bEdit">Ändern</button></div></div></div>`;
+  const modes = modesFor(s.content);
+  return `<div class="overlay" data-a="bClose" data-self="1"><div class="sheet"><div class="row"><h2 class="grow">${ex ? 'Karte ändern' : 'Neue Karte'} <span class="uid">${s.uid}</span></h2>${close}</div>
+    <h3>Was soll sie spielen?</h3>
+    <div class="seg" style="margin-bottom:10px"><button class="${s.src === 'sd' ? 'on' : ''}" data-a="bSrc" data-v="sd">SD-Karte</button><button class="${s.src === 'sp' ? 'on' : ''}" data-a="bSrc" data-v="sp">Spotify</button></div>
+    ${s.src === 'sd' ? `<div class="card" style="max-height:280px;overflow:auto">${tree('b', 'pick', s.content)}</div>` : spotifyPick('b', s.content, 'link')}
+    ${s.content ? `<h3>Wie?</h3><div class="chipsel">${modes.map(m => `<button class="${m === s.mode ? 'on' : ''}" data-a="setMode" data-v="b|${m}">${modeLabel(m, s.content)}</button>`).join('')}</div><div class="small mut" style="margin-top:6px">${MODE_DESC[s.mode]}</div>
+      <div style="margin-top:10px">${posLossNote(s.uid, s.content, s.mode)}</div>` : ''}
+    <button class="btn pri block" style="margin-top:16px" ${s.content ? '' : 'disabled'} data-a="bSave">Speichern</button></div></div>`;
+}
+
+/* ============================ Variante C ============================ */
+/* Inhalt zuerst: Startseite ist die Bibliothek (SD-Baum + Spotify-Quellen) mit Karten-Chips an jedem Eintrag.
+   Zuordnen geht vom Inhalt aus: „Karte zuordnen“ → Karte auflegen → Modus. Upload direkt in der Bibliothek.
+   Einrichtungsmodus = Einstiegs-Checkliste (WLAN → Spotify → erste Karte). */
+function VariantC() {
+  const c = S.ui.c;
+  const tabs = [['lib', 'Bibliothek'], ['cards', 'Karten'], ['box', 'Box']];
+  const top = `<div class="c-top"><b>ESPuino</b><div class="c-tabs grow">${tabs.map(([k, l]) => `<button class="${c.tab === k ? 'on' : ''}" data-a="cTab" data-v="${k}">${l}</button>`).join('')}</div></div>`;
+  if (S.box.setupMode) return `${top}<div class="c-body">${C_onboarding()}</div>${toastEl()}`;
+  let body = '';
+  if (c.tab === 'lib') {
+    const pick = c.pickFor ? `<div class="banner info" style="margin-bottom:12px"><div class="grow">Wähle den neuen Inhalt für Karte <span class="uid">${c.pickFor}</span></div><button class="btn" data-a="cPickCancel">Abbrechen</button></div>` : '';
+    const lc = S.lastCard && !cardOf(S.lastCard.uid) && !c.pickFor ? `<div class="banner warn small" style="margin-bottom:12px">🏷 Unbekannte Karte <span class="uid">${S.lastCard.uid}</span> ${ago(S.lastCard.t)} – such dir unten einen Inhalt aus und tippe „Karte zuordnen“.</div>` : '';
+    const spUsed = []; S.cards.filter(x => x.content.type === 'spotify').forEach(x => { if (!spUsed.some(y => sameContent(y, x.content))) spUsed.push(x.content); });
+    body = `${pick}${lc}<h3 style="margin-top:0">SD-Karte</h3><div class="card">${tree('c', 'lib')}</div>
+      <h3>Spotify</h3><div class="card list">${spUsed.map(sc => `<div class="li">${cIcon(sc)}<div class="grow">${esc(cLabel(sc))}<div class="tiny mut">${SP_KIND[sc.kind]}</div><div>${cardsFor(sc).map(x => `<span class="cardchip">🏷 ${x.uid.slice(-5)} · ${MODES[x.mode]}</span>`).join('')}</div></div></div>`).join('')}
+      <div class="li" style="display:block"><input class="inp" data-bind="ui.c.link" placeholder="Spotify-Link einfügen …" value="${esc(c.link || '')}">
+      <div class="row" style="margin-top:8px"><div class="grow tiny mut">${c.link ? (parseSpotify(c.link) ? esc(cLabel(parseSpotify(c.link))) : '<span style="color:var(--err)">Kein gültiger Link</span>') : 'Playlist, Album oder Track'}</div>
+      <button class="btn" ${c.link && parseSpotify(c.link) ? '' : 'disabled'} data-a="cAssignSp">${c.pickFor ? 'Wählen' : '🏷 Karte zuordnen'}</button></div></div></div>`;
+  }
+  if (c.tab === 'cards') body = `<p class="small mut" style="margin-top:0">Neue Karten ordnest du in der Bibliothek zu.</p><div class="card list">${S.cards.map(x => cardRow(x, 'cCard')).join('')}</div>${c.detail ? C_detail() : ''}`;
+  if (c.tab === 'box') body = `<div style="display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
+    <div><h3 style="margin-top:0">Einstellungen</h3><div class="card pad">${settingsForm()}</div></div>
+    <div><h3 style="margin-top:0">Verbindungen</h3><div class="card list">${sysWifi()}${sysSpotify()}</div><h3>Update & Sicherung</h3><div class="card list">${sysOta()}${sysBackup()}</div>
+    <h3>Gefahrenzone</h3><div class="card list danger">${sysReset()}</div><div class="card list" style="margin-top:12px">${sysInfo()}</div></div></div>`;
+  return `${top}<div class="c-body">${body}</div>${c.flow ? C_flow() : ''}${wifiOverlay()}${toastEl()}`;
+}
+function C_onboarding() {
+  const st = S.ui.c.onboarding;
+  const step = (i, title, inner) => `<div class="check ${st > i ? 'done' : st === i ? 'cur' : ''}"><div class="n">${st > i ? '✓' : i + 1}</div><div class="grow"><b>${title}</b>${st === i ? `<div style="margin-top:10px">${inner}</div>` : ''}</div></div>`;
+  return `<h2>Box einrichten</h2><p class="small mut">Die Box ist im Einrichtungsmodus. Drei Schritte, Schritt 2 und 3 kannst du überspringen.</p><div class="card list">
+    ${step(0, 'Mit dem WLAN verbinden', wifiSetup() + (S.ui.wifi.step === 'done' ? '<button class="btn pri" style="margin-top:10px" data-a="cOnb" data-v="1">Weiter</button>' : '<button class="btn ghost" data-a="cOnb" data-v="1">Überspringen (nur SD-Karte)</button>'))}
+    ${step(1, 'Spotify verbinden (optional)', `<p class="small mut">In der Spotify-App erscheint die Box als Lautsprecher „ESPuino“. Damit Karten Spotify starten, braucht es eine einmalige Einrichtung.</p>${sysSpotify()}<button class="btn pri" data-a="cOnb" data-v="2">Weiter</button> <button class="btn ghost" data-a="cOnb" data-v="2">Später</button>`)}
+    ${step(2, 'Erste Karte zuordnen', `<p class="small mut">Lade Hörspiele auf die SD-Karte oder nimm eine Spotify-Playlist, dann „Karte zuordnen“.</p><button class="btn pri" data-a="setupDone">Zur Bibliothek</button>`)}</div>`;
+}
+function C_flow() {
+  const f = S.ui.c.flow;
+  let inner = `<div class="row" style="margin-bottom:6px">${cIcon(f.content)}<div class="grow"><b>${esc(cLabel(f.content))}</b><div class="tiny mut">${esc(cSub(f.content))}</div></div></div>`;
+  if (f.step === 'card') {
+    inner += `<div class="pulse">🏷</div><h2 style="text-align:center">Leg jetzt die Karte auf die Box</h2>`;
+    if (S.lastCard && Date.now() - S.lastCard.t < 120000) inner += `<div class="banner info small"><div class="grow">Oder die eben gelesene Karte <span class="uid">${S.lastCard.uid}</span> (${ago(S.lastCard.t)}) nehmen?</div><button class="btn" data-a="cUseLast">Nehmen</button></div>`;
+  } else {
+    const ex = cardOf(f.uid);
+    inner += `<div class="li card" style="margin:10px 0"><div class="ico">🏷</div><div class="grow uid">${f.uid}</div>${f.locked ? '' : '<button class="btn ghost" data-a="cRecard">Andere</button>'}</div>
+      ${ex && !sameContent(ex.content, f.content) ? `<div class="banner warn small">Spielt bisher <b>${esc(cLabel(ex.content))}</b> – wird ersetzt.</div>` : ''}
+      <h3>Wiedergabemodus</h3>${modeRadios('c', f.content, f.mode)}${posLossNote(f.uid, f.content, f.mode)}
+      <button class="btn pri block" style="margin-top:12px" data-a="cSave">Speichern</button>`;
+  }
+  return `<div class="overlay" style="align-items:center"><div class="modal"><div class="row"><h2 class="grow">Karte zuordnen</h2><button class="btn ghost" data-a="cFlowClose">✕</button></div>${inner}</div></div>`;
+}
+function C_detail() {
+  const x = cardOf(S.ui.c.detail); if (!x) return '';
+  return `<div class="overlay" style="align-items:center"><div class="modal"><div class="row"><h2 class="grow">Karte <span class="uid">${x.uid}</span></h2><button class="btn ghost" data-a="cCard" data-v="">✕</button></div>
+    <div class="card list">${cardRow(x, 'noop')}</div>
+    <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn dan" data-a="delCard" data-v="${x.uid}">Löschen</button><div class="grow"></div>
+    <button class="btn" data-a="cChangeMode">Modus ändern</button><button class="btn pri" data-a="cPickFor" data-v="${x.uid}">Inhalt ändern</button></div></div></div>`;
+}
+
+/* ============================ Aktionen ============================ */
+const sp = v => (v || '').split('|');
+const draft = ns => ns === 'a' ? S.ui.a.wiz : ns === 'b' ? S.ui.b.sheet : S.ui.c.flow;
+const A = {
+  noop() {}, toast(v) { toast(v); },
+  cd(v) { const [ns, p] = sp(v); S.ui[ns].path = p; },
+  pickSd(v) { const [ns, p, kind] = sp(v); const d = draft(ns); d.content = {type:'sd', kind, path:p}; d.mode = defaultMode(d.content); },
+  pickSp(v) { const i = v.indexOf('|'); const ns = v.slice(0, i); const d = draft(ns); d.content = JSON.parse(v.slice(i + 1)); d.mode = defaultMode(d.content); },
+  setMode(v) { const [ns, m] = sp(v); draft(ns).mode = m; },
+  set(v) { const [k, val] = sp(v); S.settings[k] = val; },
+  upload(v) { progress('upload', () => { const n = findNode(S.ui[v].path); n.children.push({name:'Neue Folge 01.mp3', kind:'file', size:18}, {name:'Neue Folge 02.mp3', kind:'file', size:19}); toast('2 Dateien hochgeladen'); }); },
+  ota() { if (S.box.playing.state === 'play') S.box.playing.state = 'pause'; progress('ota', () => toast('Update installiert – Box startet neu'), 4000); },
+  import() { if (confirm('Import ersetzt alle Zuordnungen und Einstellungen. Fortfahren?')) toast('sicherung.json importiert'); },
+  reset() { if (confirm('Wirklich alles löschen? Die SD-Karte bleibt unangetastet.')) { S.cards = []; S.box.setupMode = true; S.box.spotifyApi = false; S.ui.wifi = {step:'list', pw:''}; S.ui.c.onboarding = 0; toast('Zurückgesetzt – Einrichtungsmodus aktiv'); } },
+  delCard(v) { if (confirm('Zuordnung löschen?')) { S.cards = S.cards.filter(c => c.uid !== v); S.ui.a.wiz = null; S.ui.b.sheet = null; S.ui.c.detail = null; toast('Gelöscht'); } },
+  spotifyToggle() { S.box.spotifyApi = !S.box.spotifyApi; toast(S.box.spotifyApi ? 'Spotify eingerichtet (Ablauf: siehe Ticket Spotify-Einrichtung)' : 'Spotify abgemeldet'); },
+  goSpotify() { S.ui.a.wiz = null; S.ui.b.sheet = null; S.ui.c.flow = null; S.ui.a.tab = 'box'; S.ui.c.tab = 'box'; toast('→ Spotify einrichten'); },
+  wifiPick(v) { S.ui.wifi = {step:'pw', ssid:v, pw:''}; }, wifiBack() { S.ui.wifi.step = 'list'; },
+  wifiConnect() { S.ui.wifi.step = 'connecting'; setTimeout(() => { S.box.wifi = S.ui.wifi.ssid; S.ui.wifi.step = 'done'; render(); }, 1200); },
+  wifiOpen() { S.ui.wifiOpen = true; S.ui.wifi = {step:'list', pw:''}; }, closeWifi() { S.ui.wifiOpen = false; if (S.ui.wifi.step === 'done') S.box.setupMode = false; },
+  setupDone() { S.box.setupMode = false; S.ui.wifi = {step:'list', pw:''}; S.ui.c.tab = 'lib'; },
+  setupSkip() { S.box.setupMode = false; toast('Einrichtungsmodus bleibt aktiv (endet nach 10 min ohne Gerät)'); },
+  anchor(v, el, e) { e.preventDefault(); const d = document.getElementById(v); d.open = true; d.scrollIntoView({behavior:'smooth'}); },
+  // A
+  aTab(v) { S.ui.a.tab = v; },
+  aWizStart(v) { const uid = v || (S.lastCard && !cardOf(S.lastCard.uid) && Date.now() - S.lastCard.t < 120000 ? S.lastCard.uid : null); S.ui.a.wiz = {step:0, uid, src:'sd', content:null, mode:null}; S.ui.a.path = ''; },
+  aEdit(v) { const c = cardOf(v); S.ui.a.wiz = {step:3, uid:v, locked:true, src:c.content.type === 'sd' ? 'sd' : 'sp', content:c.content, mode:c.mode}; S.ui.a.path = c.content.type === 'sd' ? c.content.path.split('/').slice(0, -1).join('/') : ''; },
+  aWizNewCard() { S.ui.a.wiz.uid = null; }, aWizCancel() { S.ui.a.wiz = null; },
+  aStep(v) { S.ui.a.wiz.step = +v; }, aSrc(v) { S.ui.a.wiz.src = v; },
+  aSave() { saveAssignment(S.ui.a.wiz); S.ui.a.wiz = null; S.ui.a.tab = 'karten'; },
+  // B
+  bOpen(v) { S.ui.b.sheet = {uid:v || null, edit:false, src:'sd', content:null, mode:null}; S.ui.b.path = ''; },
+  bClose() { S.ui.b.sheet = null; },
+  bEdit() { const s = S.ui.b.sheet, c = cardOf(s.uid); Object.assign(s, {edit:true, content:c.content, mode:c.mode, src:c.content.type === 'sd' ? 'sd' : 'sp'}); S.ui.b.path = c.content.type === 'sd' ? c.content.path.split('/').slice(0, -1).join('/') : ''; },
+  bSrc(v) { S.ui.b.sheet.src = v; }, bSave() { saveAssignment(S.ui.b.sheet); S.ui.b.sheet = null; },
+  // C
+  cTab(v) { S.ui.c.tab = v; },
+  cAssign(v) { const [p, kind] = sp(v); C_start({type:'sd', kind, path:p}); },
+  cAssignSp() { C_start(parseSpotify(S.ui.c.link)); S.ui.c.link = ''; },
+  cUseLast() { Object.assign(S.ui.c.flow, {uid:S.lastCard.uid, step:'mode'}); },
+  cRecard() { Object.assign(S.ui.c.flow, {uid:null, step:'card'}); },
+  cFlowClose() { S.ui.c.flow = null; },
+  cSave() { saveAssignment(S.ui.c.flow); S.ui.c.flow = null; S.ui.c.pickFor = null; },
+  cCard(v) { S.ui.c.detail = v || null; },
+  cPickFor(v) { S.ui.c.pickFor = v; S.ui.c.detail = null; S.ui.c.tab = 'lib'; },
+  cPickCancel() { S.ui.c.pickFor = null; },
+  cChangeMode() { const x = cardOf(S.ui.c.detail); S.ui.c.flow = {content:x.content, uid:x.uid, mode:x.mode, step:'mode', locked:true}; S.ui.c.detail = null; },
+  cOnb(v) { S.ui.c.onboarding = +v; },
+};
+function C_start(content) {
+  const f = S.ui.c;
+  f.flow = f.pickFor ? {content, uid:f.pickFor, locked:true, step:'mode', mode:defaultMode(content)} : {content, uid:null, step:'card', mode:defaultMode(content)};
+}
+
+/* Karte auflegen (vom Simulator): jede Variante reagiert anders */
+function cardPlaced(uid) {
+  S.lastCard = {uid, t:Date.now()};
+  const known = cardOf(uid);
+  if (known) { S.box.playing = {state:'play', title:known.content.kind === 'dir' ? 'Titel 01' : cLabel(known.content), from:cLabel(known.content), pct:5}; }
+  const a = S.ui.a.wiz; if (a && a.step === 0 && !a.uid) a.uid = uid;
+  const b = S.ui.b; if (S.variant === 'B' && (!b.sheet || !b.sheet.uid)) A.bOpen(uid);
+  const f = S.ui.c.flow; if (f && f.step === 'card') Object.assign(f, {uid, step:'mode'});
+  toast(known ? `Karte erkannt → spielt ${cLabel(known.content)}` : 'Unbekannte Karte erkannt (LED gelb)');
+}
+
+/* ============================ Simulator & Rendern ============================ */
+function sim() {
+  const b = S.box, cb = (k, l) => `<label><input type="checkbox" data-simtoggle="${k}" ${b[k] ? 'checked' : ''}> ${l}</label>`;
+  const view = JSON.parse(JSON.stringify({variant:S.variant, box:S.box, lastCard:S.lastCard, cards:S.cards, settings:S.settings, ui:S.ui}));
+  return `<h4>🧪 Box-Simulator – nicht Teil des Designs</h4>
+    <button data-sim="unknown">🏷 Unbekannte Karte auflegen</button>
+    <button data-sim="known">🏷 Bekannte Karte auflegen</button>
+    <button data-sim="play">${b.playing.state === 'play' ? '⏸ Wiedergabe pausieren' : '▶ Wiedergabe starten'}</button>
+    ${cb('setupMode', 'Einrichtungsmodus (kein WLAN)')}${cb('sdPresent', 'SD-Karte eingelegt')}${cb('spotifyApi', 'Spotify Web API eingerichtet')}
+    <label><input type="checkbox" data-simwide ${S.wide ? 'checked' : ''}> Breite Ansicht (Laptop)</label>
+    <h4 style="margin-top:12px">Zustand</h4><pre>${esc(JSON.stringify(view, null, 1))}</pre>`;
+}
+function render() {
+  const act = document.activeElement, bind = act?.dataset?.bind, caret = act?.selectionStart;
+  const app = document.getElementById('app'), scroll = app.scrollTop;
+  document.getElementById('phone').className = S.wide ? 'wide' : '';
+  app.innerHTML = ({A:VariantA, B:VariantB, C:VariantC})[S.variant]();
+  app.scrollTop = scroll;
+  document.getElementById('sim').innerHTML = sim();
+  document.getElementById('switcher').innerHTML = `<button data-sw="-1" title="←">‹</button><span><b>${S.variant}</b> (${VARIANTS[S.variant]})</span><button data-sw="1" title="→">›</button>`;
+  if (bind) { const el = app.querySelector(`[data-bind="${bind}"]`); if (el) { el.focus(); try { el.setSelectionRange(caret, caret); } catch {} } }
+}
+function setVariant(v) { S.variant = v; const u = new URL(location); u.searchParams.set('variant', v); history.replaceState(null, '', u); render(); }
+document.addEventListener('click', e => {
+  const sw = e.target.closest('[data-sw]'); if (sw) { const i = KEYS.indexOf(S.variant); return setVariant(KEYS[(i + +sw.dataset.sw + KEYS.length) % KEYS.length]); }
+  const sm = e.target.closest('[data-sim]');
+  if (sm) { const k = sm.dataset.sim;
+    if (k === 'unknown') cardPlaced(randUid());
+    if (k === 'known') cardPlaced(S.cards[Math.floor(Math.random() * S.cards.length)]?.uid || randUid());
+    if (k === 'play') S.box.playing.state = S.box.playing.state === 'play' ? 'pause' : 'play';
+    return render(); }
+  const el = e.target.closest('[data-a]'); if (!el) return;
+  if (el.dataset.self && e.target !== el) return; // Klick ins Blatt schließt das Overlay nicht
+  A[el.dataset.a]?.(el.dataset.v, el, e); render();
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.simtoggle) { S.box[t.dataset.simtoggle] = t.checked; if (t.dataset.simtoggle === 'setupMode' && t.checked) { S.ui.wifi = {step:'list', pw:''}; S.ui.c.onboarding = 0; } render(); }
+  if (t.hasAttribute('data-simwide')) { S.wide = t.checked; render(); }
+});
+document.addEventListener('input', e => {
+  const k = e.target.dataset.bind; if (!k) return;
+  const path = k.split('.'); let o = S; while (path.length > 1) o = o[path.shift()];
+  o[path[0]] = e.target.type === 'range' ? +e.target.value : e.target.value; render();
+});
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { const i = KEYS.indexOf(S.variant); setVariant(KEYS[(i + (e.key === 'ArrowRight' ? 1 : -1) + KEYS.length) % KEYS.length]); }
+});
+const qv = new URLSearchParams(location.search).get('variant'); S.variant = KEYS.includes(qv) ? qv : 'A';
+render();
+</script>
+</body>
+</html>
